@@ -10,7 +10,7 @@
  * (peer deps). If no SDK LoggerProvider is registered, the global logger is a
  * no-op and emission is a safe, silent no-op.
  */
-import { context, trace } from "@opentelemetry/api";
+import { context, trace, TraceFlags } from "@opentelemetry/api";
 import {
   logs,
   SeverityNumber,
@@ -130,7 +130,18 @@ export function emitAuditEvent(event: AuditEvent, options: EmitOptions = {}): vo
     attributes: buildAuditAttributes(valid),
   };
   if (options.correlateTrace ?? true) {
-    record.context = context.active();
+    if (valid.trace_id && valid.span_id) {
+      // A serialized event carries its own ids — rebuild a span context so the
+      // record re-correlates even with no live span active (e.g. replayed logs).
+      record.context = trace.setSpanContext(context.active(), {
+        traceId: valid.trace_id,
+        spanId: valid.span_id,
+        traceFlags: TraceFlags.SAMPLED,
+        isRemote: true,
+      });
+    } else {
+      record.context = context.active();
+    }
   }
   logger.emit(record);
 }

@@ -17,7 +17,7 @@ MCP servers expose tools that read data and execute actions on a user's behalf, 
 npm install mcp-audit-otel
 ```
 
-OpenTelemetry is a **peer dependency** (so your app and this library share one OTel instance):
+OpenTelemetry is an **optional peer dependency** — required only if you use the emitter or middleware (the default `mcp-audit-otel` entry). Install it alongside an SDK + exporter to actually ship records:
 
 ```bash
 npm install @opentelemetry/api @opentelemetry/api-logs
@@ -25,7 +25,7 @@ npm install @opentelemetry/api @opentelemetry/api-logs
 npm install @opentelemetry/sdk-logs @opentelemetry/exporter-logs-otlp-http
 ```
 
-The MCP SDK (`@modelcontextprotocol/sdk`) is an **optional** peer — needed only for the `withAudit` middleware. The schema, catalog, and CLI work without it.
+The **OTel-free subpaths** need none of the above: `mcp-audit-otel/schema` (event types + validators), `mcp-audit-otel/catalog` (the control catalog), and the `mcp-audit-otel` CLI all work without OpenTelemetry. The MCP SDK (`@modelcontextprotocol/sdk`) is likewise an optional peer — needed only for the `withAudit` middleware.
 
 ## Quick start
 
@@ -38,15 +38,17 @@ import { withAudit } from "mcp-audit-otel";
 const server = new Server({ name: "my-server", version: "1.0.0" }, { capabilities: { tools: {} } });
 
 withAudit(server, {
-  transport: "tcp",                       // "pipe" for stdio
-  getActor: (extra) => extra?.authInfo?.clientId ?? "anonymous",
-  // params are SHA-256 hashed by default — raw args never enter telemetry
+  transport: "tcp", // "pipe" for stdio
+  getActor: (extra) => (extra as { authInfo?: { clientId?: string } })?.authInfo?.clientId,
+  // tool/resource params are SHA-256 hashed by default (raw args never emitted).
+  // The target (tool name / resource URI) is recorded as-is — see Redaction.
 });
 
-// tools/call, resources/read, resources/subscribe, prompts/get, and
-// sampling/createMessage are audited automatically. NOTE: the SDK registers
-// its own initialize handler in the constructor, so session setup is not
-// audited unless you register an initialize handler yourself after withAudit.
+// tools/call, resources/read, resources/subscribe, prompts/get,
+// sampling/createMessage, and elicitation/create are audited automatically.
+// NOTE: the SDK registers its own initialize handler in the constructor, so
+// session setup is not audited unless you register an initialize handler
+// yourself after withAudit (or call recordAuth — see Manual events).
 server.setRequestHandler(/* ... */);
 ```
 
@@ -65,12 +67,60 @@ logs.setGlobalLoggerProvider(provider);
 
 > **Do not route audit records through a head-based trace sampler.** Audit events are point-in-time evidence; a dropped record is lost evidence. Send them through a dedicated `LogRecordProcessor` with sampling effectively always-on. From there your OTLP Collector fans out to any backend (Datadog, Grafana, Splunk, stdout) with no code change.
 
-### 3. Emit by hand when you need to
+### 3. Emit events the middleware doesn't cover
+
+`withAudit` auto-instruments the 6 request methods above. For the rest of the taxonomy — `auth`, `config_change`, `enumerate`, `roots_change`, `logging_failure` — emit by hand:
 
 ```ts
-import { emitAuditEvent, recordAuthFailure } from "mcp-audit-otel";
+import { recordAuthFailure, recordAuth, recordLoggingFailure, recordAuditEvent } from "mcp-audit-otel";
 
+// Transport-level auth rejection (happens before any handler runs):
 recordAuthFailure({ actor_id: "client-9", error_type: "invalid_token", mcp_method: "tools/call" });
+
+// Successful session auth:
+recordAuth({ actor_id: "client-9", outcome: "success" });
+
+// Your audit pipeline failed — the CMMC 3.3.4 / DORA RTS Art.12 signal:
+recordLoggingFailure({ actor_id: "system", error_type: "exporter_write_failed" });
+
+// Anything else: the generic helper fills schema_version + timestamp, validates, and emits.
+recordAuditEvent({
+  event_name: "mcp.audit.config_change",
+  outcome: "success",
+  mcp_method: "tools/call",
+  actor_id: "admin",
+  target: "feature_flag.enable",
+});
+```
+
+### Redaction options
+
+Params are SHA-256 hashed by default. Swap the redactor or (carefully) capture raw values:
+
+```ts
+import { keyDigest } from "mcp-audit-otel";
+
+withAudit(server, {
+  redactParams: (method, params) => keyDigest(params),       // record field NAMES only, no values
+  // redactTarget: (method, target) => target.split("?")[0], // strip query strings from URIs
+  // captureRawParams: true,                                  // DANGER — see below
+});
+```
+
+- **`sha256Digest`** (default) — one-way hash; identical params hash alike, values never exposed.
+- **`keyDigest`** — records only top-level field NAMES (e.g. `keys:amount,ssn`). The names are cleartext and not one-way; use only when the names themselves aren't sensitive.
+- **`redactTarget`** — the `target` (tool name / resource URI) is recorded in cleartext by default and is **not** covered by `redactParams`. A resource URI can embed a presigned token or a PII path; use this hook to hash or strip it.
+- **`captureRawParams: true`** — **DANGER.** Disables redaction and writes raw arguments into telemetry, which may persist ePHI/CUI/secrets. Enable only with a documented data-handling justification.
+
+### Programmatic validation & reporting
+
+```ts
+import { validateAuditEvent, safeValidateAuditEvent } from "mcp-audit-otel/schema"; // OTel-free
+import { computeCoverage, renderReportMarkdown } from "mcp-audit-otel";
+
+const result = safeValidateAuditEvent(input);  // { success, data } | { success: false, error }
+const report = computeCoverage(loadedEvents);  // control coverage over a captured log
+console.log(renderReportMarkdown(report));
 ```
 
 ## Why Log Records, not Spans
@@ -100,18 +150,20 @@ The audit event (the moat) — six required fields establish accountability, the
 | `transport` | | `pipe` (stdio) \| `tcp` (HTTP/SSE). |
 | `server_address` | | Server host/IP. |
 | `trace_id` / `span_id` | | For serialized events; correlation to a trace. |
-| `code_function` | | Handler FQN for forensic correlation. |
+| `code_function` | | Handler FQN for forensic correlation (manual / serialized events only — not set by the middleware). |
 
 ## The control catalog
 
 35 controls across four frameworks, **every identifier verified against its authoritative source**:
 
-| Framework | Controls | Source |
+| Framework | Controls | Identifiers |
 | --- | --- | --- |
 | SOC 2 (AICPA TSC) | 8 | CC6.1–6.3, CC6.8, CC7.1–7.4 |
 | HIPAA Security Rule | 6 | 45 CFR 164.312(b), 164.312(c)(2), 164.312(a)(2)(i), 164.308(a)… |
 | CMMC L2 / NIST 800-171 Rev. 2 | 14 | AU 3.3.1–3.3.9, AC 3.1.7/3.1.12, CM 3.4.3, SI 3.14.6/3.14.7 |
 | DORA (Reg. EU 2022/2554 + RTS 2024/1774) | 7 | Arts. 9, 10, 17 + RTS Art. 12 |
+
+Per-control authoritative source URLs live in [`catalog.json`](catalog.json) and the `sourceUrl` field.
 
 The machine-readable catalog ships at [`catalog.json`](catalog.json) and is importable:
 

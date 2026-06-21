@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { SeverityNumber } from "@opentelemetry/api-logs";
+import { trace } from "@opentelemetry/api";
 import { emitAuditEvent, buildAuditAttributes, captureTraceContext } from "../src/emit.js";
 import { SCHEMA_VERSION, type AuditEvent } from "../src/schema.js";
 import { stubLogger } from "./helpers.js";
@@ -43,6 +44,18 @@ describe("buildAuditAttributes", () => {
     });
     expect(a["mcp.resource.uri"]).toBe("file:///etc/data");
     expect(a["gen_ai.tool.name"]).toBeUndefined();
+  });
+
+  it("routes target to mcp.audit.target for events without a dedicated attribute", () => {
+    const a = buildAuditAttributes({
+      ...success,
+      event_name: "mcp.audit.config_change",
+      mcp_method: "tools/call",
+      target: "set_flag",
+    });
+    expect(a["mcp.audit.target"]).toBe("set_flag");
+    expect(a["gen_ai.tool.name"]).toBeUndefined();
+    expect(a["mcp.resource.uri"]).toBeUndefined();
   });
 
   it("omits error.type on success and sets it on failure", () => {
@@ -96,6 +109,17 @@ describe("emitAuditEvent", () => {
     const { logger, records } = stubLogger();
     emitAuditEvent(success, { logger, correlateTrace: false });
     expect(records[0]!.context).toBeUndefined();
+  });
+
+  it("re-correlates a serialized event from its own trace_id/span_id", () => {
+    const { logger, records } = stubLogger();
+    emitAuditEvent(
+      { ...success, trace_id: "0af7651916cd43dd8448eb211c80319c", span_id: "b7ad6b7169203331" },
+      { logger },
+    );
+    const sc = trace.getSpanContext(records[0]!.context!);
+    expect(sc?.traceId).toBe("0af7651916cd43dd8448eb211c80319c");
+    expect(sc?.spanId).toBe("b7ad6b7169203331");
   });
 
   it("throws on an invalid event (loud, not silent)", () => {

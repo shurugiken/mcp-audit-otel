@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { SeverityNumber } from "@opentelemetry/api-logs";
-import { withAudit, recordAuthFailure } from "../src/middleware.js";
+import { withAudit } from "../src/middleware.js";
 import { installCapturingProvider, type Capture } from "./helpers.js";
 
 /** A tiny stand-in for the MCP SDK Server: stores the last registered handler. */
@@ -126,15 +126,19 @@ describe("withAudit", () => {
     expect(captured).toBeInstanceOf(Error); // error routed to onError
     expect(capture.records).toHaveLength(0); // nothing emitted
   });
-});
 
-describe("recordAuthFailure", () => {
-  it("emits a WARN auth_failure event", () => {
-    recordAuthFailure({ actor_id: "client-9", error_type: "invalid_token", mcp_method: "tools/call" });
-    expect(capture.records).toHaveLength(1);
+  it("applies a custom redactTarget so sensitive URIs are not recorded in cleartext", async () => {
+    const server = fakeServer();
+    withAudit(server as unknown as Server, {
+      redactTarget: (_method, target) => target.split("?")[0]!, // strip query string
+    });
+    server.setRequestHandler({}, async () => null);
+    await server.registered!(
+      { method: "resources/read", params: { uri: "https://x/file?X-Amz-Signature=secrettoken" } },
+      {},
+    );
     const r = capture.records[0]!;
-    expect(r.eventName).toBe("mcp.audit.auth_failure");
-    expect(r.severityNumber).toBe(SeverityNumber.WARN);
-    expect(r.attributes?.["error.type"]).toBe("invalid_token");
+    expect(r.attributes?.["mcp.resource.uri"]).toBe("https://x/file");
+    expect(JSON.stringify(r.attributes)).not.toContain("secrettoken");
   });
 });

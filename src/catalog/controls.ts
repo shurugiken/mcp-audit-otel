@@ -209,7 +209,7 @@ export const CONTROLS: ControlMapping[] = [
       "Implement electronic mechanisms to corroborate that electronic protected health information has not been altered or destroyed in an unauthorized manner.",
     mcpEventMapping:
       "Events for write/modify/delete operations record who altered ePHI and when, letting the entity distinguish authorized from unauthorized changes — a detective integrity control complementing hashing/signing.",
-    events: ["mcp.audit.tool_call", "mcp.audit.config_change", "mcp.audit.resource_read", "mcp.audit.resource_subscribe"],
+    events: ["mcp.audit.tool_call", "mcp.audit.config_change"],
     basis: "evidences",
     confidence: "medium",
     sourceUrl: SRC.hipaa312,
@@ -330,7 +330,7 @@ export const CONTROLS: ControlMapping[] = [
       "Indirect: the event does not protect the log. Satisfaction comes from how the consumer stores it (append-only/off-host SIEM, restricted access). Events that record access to the audit store provide supporting evidence.",
     events: ["mcp.audit.config_change", "mcp.audit.logging_failure"],
     basis: "evidences",
-    confidence: "high",
+    confidence: "medium",
     sourceUrl: SRC.nist171r2,
   },
   {
@@ -343,7 +343,7 @@ export const CONTROLS: ControlMapping[] = [
       "Events recording any actor who alters logging configuration or invokes audit-management tooling provide evidence that only the authorized subset manages it; enforcement of the restriction is a separate control.",
     events: ["mcp.audit.config_change"],
     basis: "evidences",
-    confidence: "high",
+    confidence: "medium",
     sourceUrl: SRC.nist171r2,
   },
   {
@@ -353,7 +353,7 @@ export const CONTROLS: ControlMapping[] = [
     auditRequirement:
       "Prevent non-privileged users from executing privileged functions and capture the execution of such functions in audit logs.",
     mcpEventMapping:
-      "Where MCP tools expose privileged functions, the event (actor + tool + params + outcome + timestamp) is the required audit log of privileged-function execution and helps detect non-privileged attempts.",
+      "Covers only the audit-logging sub-requirement; the prevent-execution element is enforced by access control outside this library. Where MCP tools expose privileged functions, the event (actor + tool + params + outcome + timestamp) is the required audit log of privileged-function execution and helps detect non-privileged attempts.",
     events: ["mcp.audit.tool_call", "mcp.audit.config_change"],
     basis: "records",
     confidence: "high",

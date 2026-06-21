@@ -1,0 +1,68 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { SeverityNumber } from "@opentelemetry/api-logs";
+import {
+  recordAuditEvent,
+  recordAuthFailure,
+  recordAuth,
+  recordLoggingFailure,
+} from "../src/record.js";
+import { installCapturingProvider, type Capture } from "./helpers.js";
+
+let capture: Capture;
+beforeEach(() => {
+  capture = installCapturingProvider();
+});
+
+describe("manual emit helpers", () => {
+  it("recordAuthFailure emits a WARN auth_failure with error_type", () => {
+    recordAuthFailure({ actor_id: "c9", error_type: "invalid_token", mcp_method: "tools/call" });
+    const r = capture.records[0]!;
+    expect(r.eventName).toBe("mcp.audit.auth_failure");
+    expect(r.severityNumber).toBe(SeverityNumber.WARN);
+    expect(r.attributes?.["error.type"]).toBe("invalid_token");
+    expect(r.attributes?.["user.id"]).toBe("c9");
+  });
+
+  it("recordAuthFailure defaults mcp_method to 'auth'", () => {
+    recordAuthFailure({ actor_id: "c", error_type: "denied" });
+    expect(capture.records[0]!.attributes?.["mcp.method.name"]).toBe("auth");
+  });
+
+  it("recordLoggingFailure emits an ERROR logging_failure (the CMMC 3.3.4 signal)", () => {
+    recordLoggingFailure({ actor_id: "system", error_type: "exporter_write_failed" });
+    const r = capture.records[0]!;
+    expect(r.eventName).toBe("mcp.audit.logging_failure");
+    expect(r.severityNumber).toBe(SeverityNumber.ERROR);
+  });
+
+  it("recordAuth emits a successful auth event", () => {
+    recordAuth({ actor_id: "c", outcome: "success" });
+    const r = capture.records[0]!;
+    expect(r.eventName).toBe("mcp.audit.auth");
+    expect(r.attributes?.["mcp.audit.outcome"]).toBe("success");
+  });
+
+  it("recordAuditEvent fills schema_version + timestamp and emits any event type", () => {
+    recordAuditEvent({
+      event_name: "mcp.audit.config_change",
+      outcome: "success",
+      mcp_method: "tools/call",
+      actor_id: "admin",
+      target: "set_flag",
+    });
+    const r = capture.records[0]!;
+    expect(r.eventName).toBe("mcp.audit.config_change");
+    expect(r.attributes?.["mcp.audit.schema.version"]).toBe("0.1.0");
+    expect(typeof r.timestamp).toBe("number");
+  });
+
+  it("routes a schema-invalid event to onError instead of throwing", () => {
+    let err: unknown;
+    recordAuditEvent(
+      { event_name: "mcp.audit.config_change", outcome: "failure", mcp_method: "x", actor_id: "a" },
+      { onError: (e) => (err = e) },
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(capture.records).toHaveLength(0);
+  });
+});

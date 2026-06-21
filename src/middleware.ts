@@ -41,6 +41,13 @@ export interface AuditMiddlewareOptions {
    * ePHI/CUI/secrets into telemetry. Off by default; your risk to accept.
    */
   captureRawParams?: boolean;
+  /**
+   * Optionally transform the `target` (tool name / resource URI) before it is
+   * recorded. `target` is emitted in CLEARTEXT by default and is NOT covered by
+   * redactParams — a resource URI can embed a presigned-token or PII path. Use
+   * this to hash or strip query strings. Default: target recorded as-is.
+   */
+  redactTarget?: (method: string, target: string) => string | undefined;
   /** Static transport label for emitted events: "pipe" (stdio) or "tcp" (HTTP/SSE). */
   transport?: "pipe" | "tcp";
   /** Static server address recorded on each event. */
@@ -136,13 +143,17 @@ export function withAudit(server: Server, options: AuditMiddlewareOptions = {}):
       // a logging failure must never take down the wrapped server.
       let base: Omit<AuditEvent, "outcome" | "error_type">;
       try {
+        const rawTarget = targetFor(method, params);
         base = {
           schema_version: SCHEMA_VERSION,
           event_name: eventName,
           timestamp: Date.now(),
           mcp_method: method,
           actor_id: getActor(extra) ?? "anonymous",
-          target: targetFor(method, params),
+          target:
+            rawTarget !== undefined && options.redactTarget
+              ? options.redactTarget(method, rawTarget)
+              : rawTarget,
           session_id: (extra as { sessionId?: string } | undefined)?.sessionId,
           params_digest: options.captureRawParams ? rawJson(params) : redact(method, params),
           protocol_version: protocolFor(method, params),
@@ -167,38 +178,4 @@ export function withAudit(server: Server, options: AuditMiddlewareOptions = {}):
 
   (server as unknown as { setRequestHandler: typeof patched }).setRequestHandler = patched;
   return server;
-}
-
-/**
- * Manually record an authentication/authorization failure (the middleware only
- * sees handler-level throws; transport-level auth rejections happen before a
- * handler runs, so emit those here). Fills schema_version/timestamp/event_name.
- */
-export function recordAuthFailure(input: {
-  actor_id: string;
-  error_type: string;
-  mcp_method?: string;
-  session_id?: string;
-  server_address?: string;
-  transport?: "pipe" | "tcp";
-  correlateTrace?: boolean;
-  onError?: (error: unknown) => void;
-}): void {
-  const event: AuditEvent = {
-    schema_version: SCHEMA_VERSION,
-    event_name: "mcp.audit.auth_failure",
-    timestamp: Date.now(),
-    outcome: "failure",
-    mcp_method: input.mcp_method ?? "auth",
-    actor_id: input.actor_id,
-    error_type: input.error_type,
-    session_id: input.session_id,
-    server_address: input.server_address,
-    transport: input.transport,
-  };
-  try {
-    emitAuditEvent(event, { correlateTrace: input.correlateTrace });
-  } catch (error) {
-    input.onError?.(error);
-  }
 }

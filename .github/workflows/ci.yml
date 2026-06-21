@@ -35,3 +35,11 @@ jobs:
           fi
       - name: CLI — coverage report renders
         run: node dist/cli.js report test/fixtures/audit-good.jsonl --format md > /dev/null
+      - name: Pack — verify the publishable tarball contents
+        run: |
+          npm pack --silent
+          tar -tzf mcp-audit-otel-*.tgz | sort > packed.txt
+          for f in package/dist/index.js package/dist/index.d.ts package/dist/catalog.js package/dist/catalog.d.ts package/dist/schema.js package/dist/cli.js package/catalog.json package/README.md package/LICENSE; do
+            grep -qx "$f" packed.txt || { echo "missing from tarball: $f"; exit 1; }
+          done
+          echo "tarball contents OK"

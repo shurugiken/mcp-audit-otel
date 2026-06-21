@@ -281,9 +281,7 @@
       "mcpEventMapping": "Events for write/modify/delete operations record who altered ePHI and when, letting the entity distinguish authorized from unauthorized changes — a detective integrity control complementing hashing/signing.",
       "events": [
         "mcp.audit.tool_call",
-        "mcp.audit.config_change",
-        "mcp.audit.resource_read",
-        "mcp.audit.resource_subscribe"
+        "mcp.audit.config_change"
       ],
       "basis": "evidences",
       "confidence": "medium",
@@ -488,7 +486,7 @@
         "mcp.audit.logging_failure"
       ],
       "basis": "evidences",
-      "confidence": "high",
+      "confidence": "medium",
       "sourceUrl": "https://csrc.nist.gov/pubs/sp/800/171/r2/upd1/final"
     },
     {
@@ -501,7 +499,7 @@
         "mcp.audit.config_change"
       ],
       "basis": "evidences",
-      "confidence": "high",
+      "confidence": "medium",
       "sourceUrl": "https://csrc.nist.gov/pubs/sp/800/171/r2/upd1/final"
     },
     {
@@ -509,7 +507,7 @@
       "id": "3.1.7",
       "title": "Capture execution of privileged functions in audit logs (logging element of 3.1.7)",
       "auditRequirement": "Prevent non-privileged users from executing privileged functions and capture the execution of such functions in audit logs.",
-      "mcpEventMapping": "Where MCP tools expose privileged functions, the event (actor + tool + params + outcome + timestamp) is the required audit log of privileged-function execution and helps detect non-privileged attempts.",
+      "mcpEventMapping": "Covers only the audit-logging sub-requirement; the prevent-execution element is enforced by access control outside this library. Where MCP tools expose privileged functions, the event (actor + tool + params + outcome + timestamp) is the required audit log of privileged-function execution and helps detect non-privileged attempts.",
       "events": [
         "mcp.audit.tool_call",
         "mcp.audit.config_change"
