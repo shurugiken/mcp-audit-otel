@@ -1,0 +1,3 @@
+{"schema_version":"0.1.0","event_name":"mcp.audit.tool_call","timestamp":1700000001000,"outcome":"success","mcp_method":"tools/call","actor_id":"client-1","target":"search_db"}
+{"schema_version":"0.1.0","event_name":"mcp.audit.tool_call","timestamp":1700000002000,"outcome":"failure","mcp_method":"tools/call","actor_id":"client-1"}
+{"schema_version":"0.1.0","event_name":"mcp.audit.frobnicate","timestamp":1700000003000,"outcome":"success","mcp_method":"tools/call","actor_id":"client-1"}

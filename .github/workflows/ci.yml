@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: "npm"
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: CLI — a valid audit log passes validation
+        run: node dist/cli.js validate test/fixtures/audit-good.jsonl
+      - name: CLI — an invalid audit log trips the gate
+        run: |
+          if node dist/cli.js validate test/fixtures/audit-bad.jsonl; then
+            echo "expected the invalid fixture to fail validation but it passed"; exit 1
+          else
+            echo "invalid fixture correctly failed validation"
+          fi
+      - name: CLI — coverage report renders
+        run: node dist/cli.js report test/fixtures/audit-good.jsonl --format md > /dev/null

@@ -1,0 +1,152 @@
+# mcp-audit-otel
+
+[![CI](https://github.com/shurugiken/mcp-audit-otel/actions/workflows/ci.yml/badge.svg)](https://github.com/shurugiken/mcp-audit-otel/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/mcp-audit-otel.svg)](https://www.npmjs.com/package/mcp-audit-otel)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A vendor-neutral **audit-event schema** for [Model Context Protocol](https://modelcontextprotocol.io) servers, an **OpenTelemetry emitter** for it, drop-in **middleware** for the MCP TypeScript SDK, and a **machine-readable catalog** mapping each audit event to specific **SOC 2 / HIPAA / CMMC (NIST 800-171) / DORA** controls.
+
+MCP servers expose tools that read data and execute actions on a user's behalf, but the protocol says nothing about audit logging — there's no standard for *what* to record or *how* to structure it. Generic LLM-observability tools (OpenLLMetry, Langfuse, OpenInference) emit OpenTelemetry but carry zero compliance mapping. `mcp-audit-otel` fills that gap: one typed event shape, emitted as standard OTel, annotated with the real controls each event helps satisfy.
+
+> ### This is not a compliance attestation
+> The library **records** an audit stream and maps it to controls. It does **not** make you SOC 2 / HIPAA / CMMC / DORA compliant. Satisfying a control in full also requires log **retention**, **tamper-proof storage**, **synchronized clocks**, and **human review** — your responsibility, not the library's. Every control in the catalog carries a `basis` flag (`records` / `evidences` / `feeds`) that states honestly how far an audit log actually gets you. See [The control catalog](#the-control-catalog).
+
+## Install
+
+```bash
+npm install mcp-audit-otel
+```
+
+OpenTelemetry is a **peer dependency** (so your app and this library share one OTel instance):
+
+```bash
+npm install @opentelemetry/api @opentelemetry/api-logs
+# plus, in your app, an SDK + exporter to actually ship the records:
+npm install @opentelemetry/sdk-logs @opentelemetry/exporter-logs-otlp-http
+```
+
+The MCP SDK (`@modelcontextprotocol/sdk`) is an **optional** peer — needed only for the `withAudit` middleware. The schema, catalog, and CLI work without it.
+
+## Quick start
+
+### 1. Wrap your MCP server
+
+```ts
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { withAudit } from "mcp-audit-otel";
+
+const server = new Server({ name: "my-server", version: "1.0.0" }, { capabilities: { tools: {} } });
+
+withAudit(server, {
+  transport: "tcp",                       // "pipe" for stdio
+  getActor: (extra) => extra?.authInfo?.clientId ?? "anonymous",
+  // params are SHA-256 hashed by default — raw args never enter telemetry
+});
+
+// register handlers as usual; tools/call, resources/read, prompts/get,
+// initialize, sampling/createMessage are audited automatically
+server.setRequestHandler(/* ... */);
+```
+
+### 2. Wire an OTel logs pipeline (your app's bootstrap)
+
+```ts
+import { LoggerProvider, BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
+import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
+import { logs } from "@opentelemetry/api-logs";
+
+const provider = new LoggerProvider({
+  processors: [new BatchLogRecordProcessor(new OTLPLogExporter())],
+});
+logs.setGlobalLoggerProvider(provider);
+```
+
+> **Do not route audit records through a head-based trace sampler.** Audit events are point-in-time evidence; a dropped record is lost evidence. Send them through a dedicated `LogRecordProcessor` with sampling effectively always-on. From there your OTLP Collector fans out to any backend (Datadog, Grafana, Splunk, stdout) with no code change.
+
+### 3. Emit by hand when you need to
+
+```ts
+import { emitAuditEvent, recordAuthFailure } from "mcp-audit-otel";
+
+recordAuthFailure({ actor_id: "client-9", error_type: "invalid_token", mcp_method: "tools/call" });
+```
+
+## Why Log Records, not Spans
+
+Audit events are emitted as OTel **Log Records (Events)** via `@opentelemetry/api-logs`, *not* as spans. Spans can be dropped by a head-based sampler — unacceptable for audit evidence — and OTel is deprecating Span Events. Each record instead carries the active `traceId`/`spanId` (via the attached context) so it **correlates** to a trace without living inside one. `event_name` is the static OTel EventName (low cardinality); per-event identifiers live in attributes.
+
+Fields map onto existing semantic conventions wherever they exist (`user.id`, `user.roles`, `rpc.*`, `gen_ai.system`/`gen_ai.tool.name`, `network.transport`, `server.address`, `error.type`, `code.function.name`); anything without a standard home is namespaced under `mcp.audit.*`.
+
+## The event schema
+
+The audit event (the moat) — six required fields establish accountability, the rest add context. Validated with [zod](https://zod.dev); unknown keys are rejected.
+
+| Field | Req | Purpose |
+| --- | --- | --- |
+| `schema_version` | ✓ | Version of this event schema. |
+| `event_name` | ✓ | One of 12 `mcp.audit.*` types (the taxonomy). |
+| `timestamp` | ✓ | UTC epoch milliseconds. |
+| `outcome` | ✓ | `success` \| `failure`. |
+| `mcp_method` | ✓ | JSON-RPC method, e.g. `tools/call`. |
+| `actor_id` | ✓ | Authenticated principal (the "who"). |
+| `actor_roles` | | Roles at event time (least-privilege review). |
+| `target` | | Tool name / resource URI / prompt name. |
+| `session_id` | | Correlates events within a session. |
+| `params_digest` | | **Hash/redaction of params — never raw args by default.** |
+| `error_type` | | Error class. Required iff `outcome = failure`. |
+| `protocol_version` | | MCP version negotiated (on `initialize`). |
+| `transport` | | `pipe` (stdio) \| `tcp` (HTTP/SSE). |
+| `server_address` | | Server host/IP. |
+| `trace_id` / `span_id` | | For serialized events; correlation to a trace. |
+| `code_function` | | Handler FQN for forensic correlation. |
+
+## The control catalog
+
+35 controls across four frameworks, **every identifier verified against its authoritative source**:
+
+| Framework | Controls | Source |
+| --- | --- | --- |
+| SOC 2 (AICPA TSC) | 8 | CC6.1–6.3, CC6.8, CC7.1–7.4 |
+| HIPAA Security Rule | 6 | 45 CFR 164.312(b), 164.312(c)(2), 164.312(a)(2)(i), 164.308(a)… |
+| CMMC L2 / NIST 800-171 Rev. 2 | 14 | AU 3.3.1–3.3.9, AC 3.1.7/3.1.12, CM 3.4.3, SI 3.14.6/3.14.7 |
+| DORA (Reg. EU 2022/2554 + RTS 2024/1774) | 7 | Arts. 9, 10, 17 + RTS Art. 12 |
+
+The machine-readable catalog ships at [`catalog.json`](catalog.json) and is importable:
+
+```ts
+import { getControlsForEvent, getControl } from "mcp-audit-otel/catalog";
+
+getControlsForEvent("mcp.audit.tool_call");   // controls a tool call contributes to
+getControl("3.3.1", "CMMC");                   // a single control mapping
+```
+
+Each control's **`basis`** is the integrity feature:
+
+- **records** — the audit log *is* the primary artifact the control requires (e.g. CMMC 3.3.1, HIPAA 164.312(b)).
+- **evidences** — the control's real subject is elsewhere (ID assignment, clock-sync, integrity crypto); the log corroborates it.
+- **feeds** — a process *you* run (review, retention, correlation, alerting) must consume the log to satisfy it.
+
+## CLI
+
+```bash
+# Validate a captured audit log (JSONL, or a single JSON array)
+npx mcp-audit-otel validate audit.jsonl
+
+# Generate a control-coverage report (markdown or json)
+npx mcp-audit-otel report audit.jsonl --format md
+
+# Inspect the control catalog
+npx mcp-audit-otel catalog --format json
+```
+
+`validate` exits non-zero on any invalid event — drop it into CI over a sampled audit log to catch schema drift.
+
+## Compatibility notes
+
+- The OTel `mcp.*` and `gen_ai.*` semantic conventions are still at **Development** stability and may rename upstream. This package pins the attribute strings and tracks renames through its own changelog rather than importing the volatile constants.
+- The OTel JS **logs** SDK is younger than its traces SDK; this package only touches the stable `@opentelemetry/api-logs` surface.
+- For a formal SSP/audit deliverable, re-confirm verbatim control text against the primary source PDFs (linked per control via `sourceUrl`).
+
+## License
+
+MIT © Kwashawn Warren
