@@ -43,8 +43,10 @@ withAudit(server, {
   // params are SHA-256 hashed by default — raw args never enter telemetry
 });
 
-// register handlers as usual; tools/call, resources/read, prompts/get,
-// initialize, sampling/createMessage are audited automatically
+// tools/call, resources/read, resources/subscribe, prompts/get, and
+// sampling/createMessage are audited automatically. NOTE: the SDK registers
+// its own initialize handler in the constructor, so session setup is not
+// audited unless you register an initialize handler yourself after withAudit.
 server.setRequestHandler(/* ... */);
 ```
 
@@ -84,7 +86,7 @@ The audit event (the moat) — six required fields establish accountability, the
 | Field | Req | Purpose |
 | --- | --- | --- |
 | `schema_version` | ✓ | Version of this event schema. |
-| `event_name` | ✓ | One of 12 `mcp.audit.*` types (the taxonomy). |
+| `event_name` | ✓ | One of 13 `mcp.audit.*` types (the taxonomy). |
 | `timestamp` | ✓ | UTC epoch milliseconds. |
 | `outcome` | ✓ | `success` \| `failure`. |
 | `mcp_method` | ✓ | JSON-RPC method, e.g. `tools/call`. |
