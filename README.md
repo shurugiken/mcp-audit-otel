@@ -69,7 +69,7 @@ logs.setGlobalLoggerProvider(provider);
 
 ### 3. Emit events the middleware doesn't cover
 
-`withAudit` auto-instruments the 6 request methods above. For the rest of the taxonomy — `auth`, `config_change`, `enumerate`, `roots_change`, `logging_failure` — emit by hand:
+`withAudit` auto-instruments the request methods listed above (and `initialize`, *only* if you register your own initialize handler after `withAudit`, since the SDK pre-registers one). For the rest of the taxonomy — `auth`, `config_change`, `enumerate`, `roots_change`, `logging_failure` — emit by hand:
 
 ```ts
 import { recordAuthFailure, recordAuth, recordLoggingFailure, recordAuditEvent } from "mcp-audit-otel";
