@@ -78,11 +78,66 @@ describe("manual emit helpers", () => {
   ] as const)("%s swallows a throwing onError after an emit failure", (_name, recordEvent) => {
     const emitError = new Error("logger failed");
     const emit = vi.fn(() => { throw emitError; });
-    const onError = vi.fn(() => { throw new Error("callback failed"); });
+    const onError = vi.fn((_error: unknown) => { throw new Error("callback failed"); });
 
     expect(() => recordEvent({ logger: { emit, enabled: () => true }, onError })).not.toThrow();
     expect(emit).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledWith(emitError);
   });
+
+  it("preserves legacy inline auth-failure options without emitting them as fields", () => {
+    const onError = vi.fn();
+    recordAuthFailure({ actor_id: "a", error_type: "denied", correlateTrace: false, onError });
+    expect(capture.records).toHaveLength(1);
+    expect(capture.records[0]!.eventName).toBe("mcp.audit.auth_failure");
+    expect(capture.records[0]!.context).toBeUndefined();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("swallows a throwing legacy inline auth-failure onError", () => {
+    const onError = vi.fn((_error: unknown) => { throw new Error("callback failed"); });
+    expect(() => recordAuthFailure({ actor_id: "", error_type: "denied", onError })).not.toThrow();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]![0]).toBeInstanceOf(Error);
+    expect(capture.records).toHaveLength(0);
+  });
+
+  it("lets explicit auth-failure options override legacy inline options", () => {
+    const inlineOnError = vi.fn();
+    const onError = vi.fn();
+    recordAuthFailure(
+      { actor_id: "", error_type: "denied", onError: inlineOnError, correlateTrace: false },
+      { onError, correlateTrace: true },
+    );
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(inlineOnError).not.toHaveBeenCalled();
+    recordAuthFailure(
+      { actor_id: "a", error_type: "denied", correlateTrace: false },
+      { correlateTrace: true },
+    );
+    expect(capture.records).toHaveLength(1);
+    expect(capture.records[0]!.context).toBeDefined();
+  });
+
+  it.each(["recordAuditEvent", "recordAuth", "recordAuthFailure", "recordLoggingFailure"] as const)(
+    "%s guards event construction and a throwing error callback",
+    (name) => {
+      const buildError = new Error("building failed");
+      const onError = vi.fn((_error: unknown) => { throw new Error("callback failed"); });
+      const input = {
+        actor_id: "a",
+        error_type: "denied",
+        outcome: "success" as const,
+        event_name: "mcp.audit.config_change" as const,
+        mcp_method: "config",
+        get target(): string { throw buildError; },
+      };
+      const recordEvent = { recordAuditEvent, recordAuth, recordAuthFailure, recordLoggingFailure }[name];
+      expect(() => recordEvent(input, { onError })).not.toThrow();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(buildError);
+      expect(capture.records).toHaveLength(0);
+    },
+  );
 });

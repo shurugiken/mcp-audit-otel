@@ -10,8 +10,8 @@
  * `main()` is exported and returns an exit code (it does not call process.exit),
  * so it is unit-testable; the process.exit wrapper runs only when invoked as a bin.
  */
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { safeValidateAuditEvent, type AuditEvent } from "./schema.js";
 import { getCatalogDocument } from "./catalog.js";
 import { computeCoverage, renderReportMarkdown, renderReportJson } from "./report.js";
@@ -241,7 +241,18 @@ export function main(argv: string[]): number {
   }
 }
 
+// Resolve links too: npm's POSIX bin entry is normally a symlink.
+function isDirectExecution(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry);
+  } catch {
+    return false;
+  }
+}
+
 // Run only when invoked directly as the bin (not when imported by tests).
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution()) {
   process.exit(main(process.argv));
 }

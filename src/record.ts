@@ -21,23 +21,26 @@ export interface RecordOptions extends EmitOptions {
   onError?: (error: unknown) => void;
 }
 
-/**
- * Build (fill schema_version + timestamp), validate, and emit any audit event.
- * The general manual-emit entry point for event types the middleware does not
- * auto-instrument (config_change, enumerate, roots_change, auth, logging_failure).
- */
-export function recordAuditEvent(input: AuditEventInput, options: RecordOptions = {}): void {
-  const { timestamp, ...rest } = input;
-  const event = {
-    schema_version: SCHEMA_VERSION,
-    timestamp: timestamp ?? Date.now(),
-    ...rest,
-  } as AuditEvent;
+
+/** Guard both event construction and emission, including error reporting. */
+function guardRecord(
+  action: (options: RecordOptions) => void,
+  options: RecordOptions,
+  legacyOptions?: Pick<RecordOptions, "onError" | "correlateTrace">,
+): void {
+  let resolvedOptions = options;
   try {
-    emitAuditEvent(event, options);
+    if (legacyOptions) {
+      resolvedOptions = {
+        onError: legacyOptions.onError,
+        correlateTrace: legacyOptions.correlateTrace,
+        ...options,
+      };
+    }
+    action(resolvedOptions);
   } catch (error) {
     try {
-      options.onError?.(error);
+      resolvedOptions.onError?.(error);
     } catch {
       // Error reporting must not propagate callback failures.
     }
@@ -45,22 +48,42 @@ export function recordAuditEvent(input: AuditEventInput, options: RecordOptions 
 }
 
 /**
+ * Build (fill schema_version + timestamp), validate, and emit any audit event.
+ * The general manual-emit entry point for event types the middleware does not
+ * auto-instrument (config_change, enumerate, roots_change, auth, logging_failure).
+ */
+export function recordAuditEvent(input: AuditEventInput, options: RecordOptions = {}): void {
+  guardRecord((resolvedOptions) => {
+    const { timestamp, ...rest } = input;
+    const event = {
+      schema_version: SCHEMA_VERSION,
+      timestamp: timestamp ?? Date.now(),
+      ...rest,
+    } as AuditEvent;
+    emitAuditEvent(event, resolvedOptions);
+  }, options);
+}
+
+/**
  * Record an authentication/authorization FAILURE. The middleware only sees
  * handler-level throws; transport-level auth rejections happen before a handler
- * runs, so emit those here. `mcp_method` defaults to "auth".
+ * runs, so emit those here. `mcp_method` defaults to "auth". Legacy inline
+ * onError/correlateTrace options remain supported; second-argument options win.
  */
 export function recordAuthFailure(
   input: Omit<AuditEventInput, "event_name" | "outcome" | "mcp_method"> & {
     error_type: string;
     mcp_method?: string;
-  },
+  } & Pick<RecordOptions, "onError" | "correlateTrace">,
   options: RecordOptions = {},
 ): void {
-  const { mcp_method, ...rest } = input;
-  recordAuditEvent(
-    { ...rest, mcp_method: mcp_method ?? "auth", event_name: "mcp.audit.auth_failure", outcome: "failure" },
-    options,
-  );
+  guardRecord((resolvedOptions) => {
+    const { mcp_method, onError: _onError, correlateTrace: _correlateTrace, ...rest } = input;
+    recordAuditEvent(
+      { ...rest, mcp_method: mcp_method ?? "auth", event_name: "mcp.audit.auth_failure", outcome: "failure" },
+      resolvedOptions,
+    );
+  }, options, input);
 }
 
 /** Record a successful authentication / session-establishment event. */
@@ -68,8 +91,10 @@ export function recordAuth(
   input: Omit<AuditEventInput, "event_name" | "mcp_method"> & { mcp_method?: string },
   options: RecordOptions = {},
 ): void {
-  const { mcp_method, ...rest } = input;
-  recordAuditEvent({ ...rest, mcp_method: mcp_method ?? "auth", event_name: "mcp.audit.auth" }, options);
+  guardRecord((resolvedOptions) => {
+    const { mcp_method, ...rest } = input;
+    recordAuditEvent({ ...rest, mcp_method: mcp_method ?? "auth", event_name: "mcp.audit.auth" }, resolvedOptions);
+  }, options);
 }
 
 /**
@@ -84,9 +109,11 @@ export function recordLoggingFailure(
   },
   options: RecordOptions = {},
 ): void {
-  const { mcp_method, ...rest } = input;
-  recordAuditEvent(
-    { ...rest, mcp_method: mcp_method ?? "logging", event_name: "mcp.audit.logging_failure", outcome: "failure" },
-    options,
-  );
+  guardRecord((resolvedOptions) => {
+    const { mcp_method, ...rest } = input;
+    recordAuditEvent(
+      { ...rest, mcp_method: mcp_method ?? "logging", event_name: "mcp.audit.logging_failure", outcome: "failure" },
+      resolvedOptions,
+    );
+  }, options);
 }
