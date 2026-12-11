@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { SeverityNumber } from "@opentelemetry/api-logs";
 import {
   recordAuditEvent,
   recordAuthFailure,
   recordAuth,
   recordLoggingFailure,
-} from "../src/record.js";
+} from "../src/index.js";
 import { installCapturingProvider, type Capture } from "./helpers.js";
 
 let capture: Capture;
@@ -64,5 +64,25 @@ describe("manual emit helpers", () => {
     );
     expect(err).toBeInstanceOf(Error);
     expect(capture.records).toHaveLength(0);
+  });
+
+  it.each([
+    ["recordAuditEvent", (options: Parameters<typeof recordAuditEvent>[1]) =>
+      recordAuditEvent({ event_name: "mcp.audit.config_change", outcome: "success", mcp_method: "config", actor_id: "a" }, options)],
+    ["recordAuth", (options: Parameters<typeof recordAuditEvent>[1]) =>
+      recordAuth({ actor_id: "a", outcome: "success" }, options)],
+    ["recordAuthFailure", (options: Parameters<typeof recordAuditEvent>[1]) =>
+      recordAuthFailure({ actor_id: "a", error_type: "denied" }, options)],
+    ["recordLoggingFailure", (options: Parameters<typeof recordAuditEvent>[1]) =>
+      recordLoggingFailure({ actor_id: "a", error_type: "export_failed" }, options)],
+  ] as const)("%s swallows a throwing onError after an emit failure", (_name, recordEvent) => {
+    const emitError = new Error("logger failed");
+    const emit = vi.fn(() => { throw emitError; });
+    const onError = vi.fn(() => { throw new Error("callback failed"); });
+
+    expect(() => recordEvent({ logger: { emit, enabled: () => true }, onError })).not.toThrow();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(emitError);
   });
 });

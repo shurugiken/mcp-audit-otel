@@ -54,7 +54,7 @@ export interface AuditMiddlewareOptions {
   serverAddress?: string;
   /** Attach active OTel trace context for correlation (default true). */
   correlateTrace?: boolean;
-  /** Receives any error thrown while emitting an audit event. */
+  /** Receives audit setup/emission errors; callback throws are swallowed. */
   onError?: (error: unknown) => void;
 }
 
@@ -121,7 +121,11 @@ export function withAudit(server: Server, options: AuditMiddlewareOptions = {}):
     try {
       emitAuditEvent(event, { correlateTrace: options.correlateTrace });
     } catch (error) {
-      options.onError?.(error);
+      try {
+        options.onError?.(error);
+      } catch {
+        // Error reporting must not propagate callback failures.
+      }
     }
   };
 
@@ -161,7 +165,11 @@ export function withAudit(server: Server, options: AuditMiddlewareOptions = {}):
           server_address: options.serverAddress,
         } satisfies Omit<AuditEvent, "outcome" | "error_type">;
       } catch (setupError) {
-        options.onError?.(setupError);
+        try {
+          options.onError?.(setupError);
+        } catch {
+          // Error reporting must not propagate callback failures.
+        }
         return handler(request, extra);
       }
 

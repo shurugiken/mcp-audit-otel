@@ -17,7 +17,7 @@ export type AuditEventInput = Omit<AuditEvent, "schema_version" | "timestamp"> &
 };
 
 export interface RecordOptions extends EmitOptions {
-  /** Receives any error thrown while building/emitting (never propagated). */
+  /** Receives building/emitting errors; callback throws are also swallowed. */
   onError?: (error: unknown) => void;
 }
 
@@ -36,7 +36,11 @@ export function recordAuditEvent(input: AuditEventInput, options: RecordOptions 
   try {
     emitAuditEvent(event, options);
   } catch (error) {
-    options.onError?.(error);
+    try {
+      options.onError?.(error);
+    } catch {
+      // Error reporting must not propagate callback failures.
+    }
   }
 }
 

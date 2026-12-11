@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { SeverityNumber } from "@opentelemetry/api-logs";
-import { withAudit } from "../src/middleware.js";
+import { logs, SeverityNumber } from "@opentelemetry/api-logs";
+import { withAudit, resetAuditLogger } from "../src/index.js";
 import { installCapturingProvider, type Capture } from "./helpers.js";
 
 /** A tiny stand-in for the MCP SDK Server: stores the last registered handler. */
@@ -141,4 +141,71 @@ describe("withAudit", () => {
     expect(r.attributes?.["mcp.resource.uri"]).toBe("https://x/file");
     expect(JSON.stringify(r.attributes)).not.toContain("secrettoken");
   });
+
+  it.each(["success", "failure"] as const)(
+    "preserves handler %s when both emit and onError throw",
+    async (outcome) => {
+      const emitError = new Error("logger failed");
+      const emit = vi.fn(() => { throw emitError; });
+      logs.disable();
+      logs.setGlobalLoggerProvider({ getLogger: () => ({ emit, enabled: () => true }) });
+      resetAuditLogger();
+      const onError = vi.fn(() => { throw new Error("callback failed"); });
+      const handlerError = new Error("handler failed");
+      const result = { ok: true };
+      const handler = vi.fn(async () => {
+        if (outcome === "failure") throw handlerError;
+        return result;
+      });
+      const server = fakeServer();
+      withAudit(server as unknown as Server, { onError });
+      server.setRequestHandler({}, handler);
+
+      const response = server.registered!({ method: "tools/call", params: { name: "x" } }, {});
+      if (outcome === "failure") {
+        await expect(response).rejects.toBe(handlerError);
+      } else {
+        await expect(response).resolves.toBe(result);
+      }
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(emitError);
+    },
+  );
+
+  it.each(
+    (["getActor", "redactParams", "redactTarget"] as const).flatMap((callback) =>
+      (["success", "failure"] as const).map((outcome) => ({ callback, outcome })),
+    ),
+  )(
+    "preserves handler $outcome when $callback and onError throw",
+    async ({ callback, outcome }) => {
+      const setupError = new Error("setup failed");
+      const onError = vi.fn(() => { throw new Error("callback failed"); });
+      const handlerError = new Error("handler failed");
+      const result = { ok: true };
+      const handler = vi.fn(async () => {
+        if (outcome === "failure") throw handlerError;
+        return result;
+      });
+      const server = fakeServer();
+      withAudit(server as unknown as Server, {
+        [callback]: () => { throw setupError; },
+        onError,
+      });
+      server.setRequestHandler({}, handler);
+
+      const response = server.registered!({ method: "tools/call", params: { name: "x" } }, {});
+      if (outcome === "failure") {
+        await expect(response).rejects.toBe(handlerError);
+      } else {
+        await expect(response).resolves.toBe(result);
+      }
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(setupError);
+      expect(capture.records).toHaveLength(0);
+    },
+  );
 });
