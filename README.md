@@ -4,12 +4,14 @@
 [![npm](https://img.shields.io/npm/v/mcp-audit-otel.svg)](https://www.npmjs.com/package/mcp-audit-otel)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+## What it does
+
 A vendor-neutral **audit-event schema** for [Model Context Protocol](https://modelcontextprotocol.io) servers, an **OpenTelemetry emitter** for it, drop-in **middleware** for the MCP TypeScript SDK, and a **machine-readable catalog** mapping each audit event to specific **SOC 2 / HIPAA / CMMC (NIST 800-171) / DORA** controls.
 
-MCP servers expose tools that read data and execute actions on a user's behalf, but the protocol says nothing about audit logging — there's no standard for *what* to record or *how* to structure it. Generic LLM-observability tools (OpenLLMetry, Langfuse, OpenInference) emit OpenTelemetry but carry zero compliance mapping. `mcp-audit-otel` fills that gap: one typed event shape, emitted as standard OTel, annotated with the real controls each event helps satisfy.
+MCP servers expose tools that read data and execute actions on a user's behalf, but the protocol says nothing about audit logging. There's no standard for *what* to record or *how* to structure it. Generic LLM-observability tools (OpenLLMetry, Langfuse, OpenInference) emit OpenTelemetry but carry zero compliance mapping. `mcp-audit-otel` fills that gap: one typed event shape, emitted as standard OTel, annotated with the real controls each event helps satisfy.
 
 > ### This is not a compliance attestation
-> The library **records** an audit stream and maps it to controls. It does **not** make you SOC 2 / HIPAA / CMMC / DORA compliant. Satisfying a control in full also requires log **retention**, **tamper-proof storage**, **synchronized clocks**, and **human review** — your responsibility, not the library's. Every control in the catalog carries a `basis` flag (`records` / `evidences` / `feeds`) that states honestly how far an audit log actually gets you. See [The control catalog](#the-control-catalog).
+> The library **records** an audit stream and maps it to controls. It does **not** make you SOC 2 / HIPAA / CMMC / DORA compliant. Satisfying a control in full also requires log **retention**, **tamper-proof storage**, **synchronized clocks**, and **human review** (your responsibility, not the library's). Every control in the catalog carries a `basis` flag (`records` / `evidences` / `feeds`) that states honestly how far an audit log actually gets you. See [The control catalog](#the-control-catalog).
 
 ## Install
 
@@ -17,7 +19,7 @@ MCP servers expose tools that read data and execute actions on a user's behalf, 
 npm install mcp-audit-otel
 ```
 
-OpenTelemetry is an **optional peer dependency** — required only if you use the emitter or middleware (the default `mcp-audit-otel` entry). Install it alongside an SDK + exporter to actually ship records:
+OpenTelemetry is an **optional peer dependency**, required only if you use the emitter or middleware (the default `mcp-audit-otel` entry). Install it alongside an SDK + exporter to actually ship records:
 
 ```bash
 npm install @opentelemetry/api @opentelemetry/api-logs
@@ -25,7 +27,7 @@ npm install @opentelemetry/api @opentelemetry/api-logs
 npm install @opentelemetry/sdk-logs @opentelemetry/exporter-logs-otlp-http
 ```
 
-The **OTel-free subpaths** need none of the above: `mcp-audit-otel/schema` (event types + validators), `mcp-audit-otel/catalog` (the control catalog), and the `mcp-audit-otel` CLI all work without OpenTelemetry. The MCP SDK (`@modelcontextprotocol/sdk`) is likewise an optional peer — needed only for the `withAudit` middleware.
+The **OTel-free subpaths** need none of the above: `mcp-audit-otel/schema` (event types + validators), `mcp-audit-otel/catalog` (the control catalog), and the `mcp-audit-otel` CLI all work without OpenTelemetry. The MCP SDK (`@modelcontextprotocol/sdk`) is likewise an optional peer, needed only for the `withAudit` middleware.
 
 ## Quick start
 
@@ -69,7 +71,7 @@ logs.setGlobalLoggerProvider(provider);
 
 ### 3. Emit events the middleware doesn't cover
 
-`withAudit` auto-instruments the request methods listed above (and `initialize`, *only* if you register your own initialize handler after `withAudit`, since the SDK pre-registers one). For the rest of the taxonomy — `auth`, `config_change`, `enumerate`, `roots_change`, `logging_failure` — emit by hand:
+`withAudit` auto-instruments the request methods listed above (and `initialize`, *only* if you register your own initialize handler after `withAudit`, since the SDK pre-registers one). For the rest of the taxonomy (`auth`, `config_change`, `enumerate`, `roots_change`, `logging_failure`), emit by hand:
 
 ```ts
 import { recordAuthFailure, recordAuth, recordLoggingFailure, recordAuditEvent } from "mcp-audit-otel";
@@ -107,10 +109,10 @@ withAudit(server, {
 });
 ```
 
-- **`sha256Digest`** (default) — one-way hash; identical params hash alike, values never exposed.
-- **`keyDigest`** — records only top-level field NAMES (e.g. `keys:amount,ssn`). The names are cleartext and not one-way; use only when the names themselves aren't sensitive.
-- **`redactTarget`** — the `target` (tool name / resource URI) is recorded in cleartext by default and is **not** covered by `redactParams`. A resource URI can embed a presigned token or a PII path; use this hook to hash or strip it.
-- **`captureRawParams: true`** — **DANGER.** Disables redaction and writes raw arguments into telemetry, which may persist ePHI/CUI/secrets. Enable only with a documented data-handling justification.
+- **`sha256Digest`** (default): one-way hash; identical params hash alike, values never exposed.
+- **`keyDigest`**: records only top-level field NAMES (e.g. `keys:amount,ssn`). The names are cleartext and not one-way; use only when the names themselves aren't sensitive.
+- **`redactTarget`**: the `target` (tool name / resource URI) is recorded in cleartext by default and is **not** covered by `redactParams`. A resource URI can embed a presigned token or a PII path; use this hook to hash or strip it.
+- **`captureRawParams: true`**: **DANGER.** Disables redaction and writes raw arguments into telemetry, which may persist ePHI/CUI/secrets. Enable only with a documented data-handling justification.
 
 ### Programmatic validation & reporting
 
@@ -125,13 +127,13 @@ console.log(renderReportMarkdown(report));
 
 ## Why Log Records, not Spans
 
-Audit events are emitted as OTel **Log Records (Events)** via `@opentelemetry/api-logs`, *not* as spans. Spans can be dropped by a head-based sampler — unacceptable for audit evidence — and OTel is deprecating Span Events. Each record instead carries the active `traceId`/`spanId` (via the attached context) so it **correlates** to a trace without living inside one. `event_name` is the static OTel EventName (low cardinality); per-event identifiers live in attributes.
+Audit events are emitted as OTel **Log Records (Events)** via `@opentelemetry/api-logs`, *not* as spans. Spans can be dropped by a head-based sampler (unacceptable for audit evidence), and OTel is deprecating Span Events. Each record instead carries the active `traceId`/`spanId` (via the attached context) so it **correlates** to a trace without living inside one. `event_name` is the static OTel EventName (low cardinality); per-event identifiers live in attributes.
 
 Fields map onto existing semantic conventions wherever they exist (`user.id`, `user.roles`, `rpc.*`, `gen_ai.system`/`gen_ai.tool.name`, `network.transport`, `server.address`, `error.type`, `code.function.name`); anything without a standard home is namespaced under `mcp.audit.*`.
 
 ## The event schema
 
-The audit event (the moat) — six required fields establish accountability, the rest add context. Validated with [zod](https://zod.dev); unknown keys are rejected.
+Six required fields establish accountability, the rest add context. Validated with [zod](https://zod.dev); unknown keys are rejected.
 
 | Field | Req | Purpose |
 | --- | --- | --- |
@@ -144,13 +146,13 @@ The audit event (the moat) — six required fields establish accountability, the
 | `actor_roles` | | Roles at event time (least-privilege review). |
 | `target` | | Tool name / resource URI / prompt name. |
 | `session_id` | | Correlates events within a session. |
-| `params_digest` | | **Hash/redaction of params — never raw args by default.** |
+| `params_digest` | | **Hash/redaction of params, never raw args by default.** |
 | `error_type` | | Error class. Required iff `outcome = failure`. |
 | `protocol_version` | | MCP version negotiated (on `initialize`). |
 | `transport` | | `pipe` (stdio) \| `tcp` (HTTP/SSE). |
 | `server_address` | | Server host/IP. |
 | `trace_id` / `span_id` | | For serialized events; correlation to a trace. |
-| `code_function` | | Handler FQN for forensic correlation (manual / serialized events only — not set by the middleware). |
+| `code_function` | | Handler FQN for forensic correlation (manual / serialized events only, not set by the middleware). |
 
 ## The control catalog
 
@@ -158,9 +160,9 @@ The audit event (the moat) — six required fields establish accountability, the
 
 | Framework | Controls | Identifiers |
 | --- | --- | --- |
-| SOC 2 (AICPA TSC) | 8 | CC6.1–6.3, CC6.8, CC7.1–7.4 |
+| SOC 2 (AICPA TSC) | 8 | CC6.1 to 6.3, CC6.8, CC7.1 to 7.4 |
 | HIPAA Security Rule | 6 | 45 CFR 164.312(b), 164.312(c)(2), 164.312(a)(2)(i), 164.308(a)… |
-| CMMC L2 / NIST 800-171 Rev. 2 | 14 | AU 3.3.1–3.3.9, AC 3.1.7/3.1.12, CM 3.4.3, SI 3.14.6/3.14.7 |
+| CMMC L2 / NIST 800-171 Rev. 2 | 14 | AU 3.3.1 to 3.3.9, AC 3.1.7/3.1.12, CM 3.4.3, SI 3.14.6/3.14.7 |
 | DORA (Reg. EU 2022/2554 + RTS 2024/1774) | 7 | Arts. 9, 10, 17 + RTS Art. 12 |
 
 Per-control authoritative source URLs live in [`catalog.json`](catalog.json) and the `sourceUrl` field.
@@ -176,9 +178,9 @@ getControl("3.3.1", "CMMC");                   // a single control mapping
 
 Each control's **`basis`** is the integrity feature:
 
-- **records** — the audit log *is* the primary artifact the control requires (e.g. CMMC 3.3.1, HIPAA 164.312(b)).
-- **evidences** — the control's real subject is elsewhere (ID assignment, clock-sync, integrity crypto); the log corroborates it.
-- **feeds** — a process *you* run (review, retention, correlation, alerting) must consume the log to satisfy it.
+- **records**: the audit log *is* the primary artifact the control requires (e.g. CMMC 3.3.1, HIPAA 164.312(b)).
+- **evidences**: the control's real subject is elsewhere (ID assignment, clock-sync, integrity crypto); the log corroborates it.
+- **feeds**: a process *you* run (review, retention, correlation, alerting) must consume the log to satisfy it.
 
 ## CLI
 
@@ -193,13 +195,26 @@ npx mcp-audit-otel report audit.jsonl --format md
 npx mcp-audit-otel catalog --format json
 ```
 
-`validate` exits non-zero on any invalid event — drop it into CI over a sampled audit log to catch schema drift.
+`validate` exits non-zero on any invalid event. Drop it into CI over a sampled audit log to catch schema drift.
 
 ## Compatibility notes
 
 - The OTel `mcp.*` and `gen_ai.*` semantic conventions are still at **Development** stability and may rename upstream. This package pins the attribute strings and tracks renames through its own changelog rather than importing the volatile constants.
 - The OTel JS **logs** SDK is younger than its traces SDK; this package only touches the stable `@opentelemetry/api-logs` surface.
 - For a formal SSP/audit deliverable, re-confirm verbatim control text against the primary source PDFs (linked per control via `sourceUrl`).
+
+## Current limitations
+
+- A tool that returns an error result (`isError: true`) is logged as a success. Only thrown errors count as failures.
+- Tool names and resource URIs are logged in clear text by default. Use `redactTarget` if a URI can carry a token.
+- Only handlers registered after `withAudit` are wrapped. The SDK's own `initialize` handler and sign-in failures at the transport layer are not covered.
+- The `report` command skips invalid events and still exits with 0, so a report can cover only part of a file.
+- The library writes log records. Retention, tamper protection, clock sync and human review are up to you, and a coverage report does not prove compliance.
+
+## What's next
+
+- Log `isError: true` results as failures.
+- Add `report --strict`, which exits with 1 when any event is invalid.
 
 ## License
 
